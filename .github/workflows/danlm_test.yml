@@ -14,14 +14,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check environment
-        run: |
-          uname -a
-          uname -m
-          sw_vers
-          python3 --version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: arm64
 
-      - name: Inspect DanLM files
+      - name: Install dependencies
         run: |
-          ls -lah
-          find . -maxdepth 4 -type f | sort
+          python --version
+          python -m pip install torch numpy onnxruntime
+
+      - name: Run original DanLM
+        run: |
+          PYTHONPATH=. python -u scripts/evaluate.py \
+            --model ckpts/DanLM_v1/dansformer_v1_best_eval.pt \
+            --games 2
