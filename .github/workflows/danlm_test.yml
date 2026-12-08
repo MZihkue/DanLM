@@ -1,0 +1,27 @@
+name: DanLM Runtime Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check environment
+        run: |
+          uname -a
+          uname -m
+          sw_vers
+          python3 --version
+
+      - name: Inspect DanLM files
+        run: |
+          ls -lah
+          find . -maxdepth 4 -type f | sort
