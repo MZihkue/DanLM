@@ -1,0 +1,93 @@
+name: DanLM CPU reference
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_commit:
+        description: Full commit SHA of the successful DanLM evaluation
+        required: true
+        type: string
+      weight_sha256:
+        description: Expected checkpoint SHA256, if available
+        required: false
+        type: string
+      dependency_pins:
+        description: Optional exact versions separated by spaces (torch==... numpy==... onnxruntime==...)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      PYTHONHASHSEED: '42'
+      OMP_NUM_THREADS: '1'
+      VECLIB_MAXIMUM_THREADS: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Validate dispatch inputs
+        env:
+          DANLM_COMMIT: ${{ inputs.upstream_commit }}
+          DANLM_WEIGHT_SHA: ${{ inputs.weight_sha256 }}
+        run: |
+          test "$(uname -m)" = arm64
+          [[ "$DANLM_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]
+          [[ -z "$DANLM_WEIGHT_SHA" || "$DANLM_WEIGHT_SHA" =~ ^[0-9a-fA-F]{64}$ ]]
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: reference_probe.py
+          sparse-checkout-cone-mode: false
+          path: probe
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.upstream_commit }}
+          persist-credentials: false
+          lfs: true
+          path: upstream
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Install evaluation dependencies
+        env:
+          DANLM_DEPENDENCY_PINS: ${{ inputs.dependency_pins }}
+        run: |
+          mkdir -p reference-output
+          python - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          names = {"torch", "numpy", "onnxruntime"}
+          specs = os.environ["DANLM_DEPENDENCY_PINS"].split()
+          if specs:
+              pattern = r"(torch|numpy|onnxruntime)==[0-9][A-Za-z0-9.+!-]*"
+              if (len(specs) != 3 or any(not re.fullmatch(pattern, s) for s in specs)
+                      or {s.split("==")[0] for s in specs} != names):
+                  sys.exit("Supply exactly one name==version for each required dependency")
+          subprocess.run([sys.executable, "-m", "pip", "install",
+                          *(specs or sorted(names))], check=True)
+          with open("reference-output/dependencies.txt", "w") as stream:
+              subprocess.run([sys.executable, "-m", "pip", "freeze", "--all"],
+                             stdout=stream, check=True)
+          PY
+      - name: Collect original inference
+        env:
+          DANLM_COMMIT: ${{ inputs.upstream_commit }}
+          DANLM_WEIGHT_SHA: ${{ inputs.weight_sha256 }}
+        run: |
+          python probe/reference_probe.py --upstream upstream --output reference-output \
+            --expected-commit "$DANLM_COMMIT" --expected-weight-sha256 "$DANLM_WEIGHT_SHA"
+      - name: Upload reference or diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: danlm-reference-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reference-output/
+          if-no-files-found: warn
+          retention-days: 30
