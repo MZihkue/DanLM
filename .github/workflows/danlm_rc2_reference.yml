@@ -1,0 +1,62 @@
+name: DanLM Linux RC2 reference
+on:
+  workflow_dispatch:
+    inputs:
+      split:
+        description: Reference suite to collect
+        type: choice
+        options:
+          - smoke
+          - dev
+          - validation
+        default: smoke
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      PYTHONHASHSEED: '42'
+      PYTHONDONTWRITEBYTECODE: '1'
+      OMP_NUM_THREADS: '1'
+      VECLIB_MAXIMUM_THREADS: '1'
+      DANLM_SPLIT: ${{ inputs.split }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: DanLM_RC2
+          path: probe
+      - uses: actions/checkout@v4
+        with:
+          ref: '37437a500d5c643e5d4499c57b9aff11c596a6c4'
+          persist-credentials: false
+          lfs: true
+          path: upstream
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: arm64
+      - name: Collect original DanLM reference
+        run: |
+          test "$(uname -m)" = arm64
+          mkdir -p reference-output
+          python -m pip install torch==2.15.0 numpy==2.5.5 onnxruntime==1.32.0
+          python -m pip freeze --all > reference-output/dependencies.txt
+          python probe/DanLM_RC2/collect.py --upstream upstream --split "$DANLM_SPLIT" \
+            --output "reference-output/$DANLM_SPLIT.jsonl.gz"
+          cd reference-output
+          shasum -a 256 "$DANLM_SPLIT.jsonl.gz" > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: danlm-rc2-${{ inputs.split }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            reference-output/*.jsonl.gz
+            reference-output/dependencies.txt
+            reference-output/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
